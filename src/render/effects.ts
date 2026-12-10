@@ -7,6 +7,19 @@ const capacity=240
 export class Effects {
   private pool:Particle[]=Array.from({length:capacity},()=>({ev:null,t:0,life:0}))
   private cursor=0
+  private labels=new Map<string,HTMLCanvasElement>()
+  private label(text:string,positive:boolean) {
+    const key=(positive?'+':'-')+text
+    const hit=this.labels.get(key);if(hit)return hit
+    // 缓存描边字形，交锋最密集时无需重复排版、描边和栅格化。
+    if(this.labels.size>=240)this.labels.delete(this.labels.keys().next().value!)
+    const canvas=document.createElement('canvas');canvas.width=98;canvas.height=32
+    const c=canvas.getContext('2d')!
+    c.font='bold 24px sans-serif';c.textAlign='center';c.textBaseline='middle'
+    c.lineWidth=4;c.strokeStyle='#273d36';c.fillStyle=positive?'#a1f4bd':'#ffe7bd'
+    c.strokeText(text,49,16);c.fillText(text,49,16)
+    this.labels.set(key,canvas);return canvas
+  }
   push(events:GameEvent[],numbers:boolean) {
     for(const e of events){
       if((e.type==='damage'||e.type==='heal')&&!numbers)continue
@@ -35,11 +48,11 @@ export class Effects {
       } else if(e.type==='damage'||e.type==='heal') {
         const from=project(x,1.2,z)
         c.globalAlpha=Math.min(1,(1-k)*3)
-        c.font='bold '+Math.max(10,Math.min(15,unit*.54))+'px sans-serif';c.textAlign='center'
-        c.strokeStyle='#273d36';c.fillStyle=e.type==='heal'?'#a1f4bd':'#ffe7bd';c.lineWidth=2.5
+        const font=Math.max(10,Math.min(15,unit*.54)),scale=font/24
         const txt=(e.type==='heal'?'+':'−')+Math.round(e.amount||0)
         const xx=from.x+Math.sin(phase*29)*unit*.26,yy=from.y-k*unit
-        c.strokeText(txt,xx,yy);c.fillText(txt,xx,yy)
+        const stamp=this.label(txt,e.type==='heal')
+        c.drawImage(stamp,xx-stamp.width*scale/2,yy-stamp.height*scale*.76,stamp.width*scale,stamp.height*scale)
       } else if(e.type==='crown') {
         const endX=w*(e.side?.74:.26),endY=4
         const xx=p.x+(endX-p.x)*k,yy=p.y+(endY-p.y)*k-Math.sin(k*Math.PI)*h*.16

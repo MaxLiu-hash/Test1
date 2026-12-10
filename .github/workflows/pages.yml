@@ -25,6 +25,11 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: 保存离线游戏
+        uses: actions/upload-artifact@v4
+        with:
+          name: twinbridge-offline
+          path: dist/game.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

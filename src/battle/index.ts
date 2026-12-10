@@ -5,6 +5,7 @@ import { ARENAS, CARD_BY_ID } from '../data'
 import { ArenaView } from '../render'
 import { cardArt } from '../ui/art'
 import { BattleAudio } from './audio'
+import { BattleClock } from './clock'
 import { emotes, icon } from './icons'
 import './battle.css'
 
@@ -39,13 +40,14 @@ type WorldPoint = { x: number; y: number }
 type ModalAction = [string, () => void, boolean?]
 const fmtClock = (s: number) => Math.floor(s / 60) + '∶' + String(s % 60).padStart(2, '0')
 const framesPerSecond = RULES.tickRate
-const frameMs = 1000 / framesPerSecond
+const introMs = 700
 
 export function mountBattle(host: HTMLElement, options: BattleOptions): () => void {
   let childDispose: (()=>void) | undefined
   let disposed = false
   let ended = false
-  let raf = 0, accumulator = 0, last = performance.now(), speed = 1
+  let raf = 0, speed = 1
+  let simulationClock: BattleClock
   let seed = crypto.getRandomValues(new Uint32Array(1))[0]
   let practice = false, unlimited = false
   const visualReplay: VisualReplay | undefined = options.replay
@@ -63,7 +65,7 @@ export function mountBattle(host: HTMLElement, options: BattleOptions): () => vo
   audio.unlock()
   let ai = new BattleAI(1, options.difficulty, seed ^ 0x5eed)
   let selected = '', handKey = '', frameLabel = '', noticeUntil = 0, callUntil = 0
-  let paused = false, intro = 700, victoryAt = 0
+  let paused = false, victoryAt = 0
   let contact: { id: number; onCard: boolean; initial: WorldPoint; dragged: boolean } | null = null
   const shell = document.createElement('section')
   shell.className = 'fh-match'
@@ -133,6 +135,7 @@ export function mountBattle(host: HTMLElement, options: BattleOptions): () => vo
   infiniteButton.hidden = !debug || !!replayPlayer
   speedButton.onclick = () => {
     speed = speed === 1 ? 2 : speed === 2 ? 4 : 1
+    simulationClock.setSpeed(speed, performance.now())
     if (!replayPlayer) practice = true
     speedButton.textContent = '速度 ×' + speed
   }
@@ -149,8 +152,12 @@ export function mountBattle(host: HTMLElement, options: BattleOptions): () => vo
         handKey = ''
         infiniteButton.textContent = unlimited ? '恢复常规能量' : '无限能量'
         select('')
+        const now = performance.now()
+        simulationClock = new BattleClock(framesPerSecond, now, introMs)
+        simulationClock.setSpeed(speed, now)
+        frameLabel = ''
         resume()
-        intro = 700
+        syncHud()
         banner(unlimited ? '无限能量训练' : '常规能量训练', 'flag')
       },true],
     ])
@@ -159,6 +166,8 @@ export function mountBattle(host: HTMLElement, options: BattleOptions): () => vo
   if (!replayPlayer) message('选一张手牌，再点按己方阵地', 4400)
   syncHud()
   view.update(battle, 0, [])
+  simulationClock = new BattleClock(framesPerSecond, performance.now(), introMs)
+  visibility()
   raf = requestAnimationFrame(animate)
 
   function banner(text: string, glyph: Parameters<typeof icon>[0]) {
@@ -250,10 +259,10 @@ export function mountBattle(host: HTMLElement, options: BattleOptions): () => vo
   }
   function visibility() {
     if (document.hidden && !ended && !paused) pauseMenu()
-    last = performance.now()
   }
   function dialog(label: string, title: string, text: string, actions: ModalAction[]) {
     paused = true
+    simulationClock.setPaused(true, performance.now())
     contact = null
     view.preview(null,null,false)
     audio.setPaused(!ended)
@@ -279,7 +288,7 @@ export function mountBattle(host: HTMLElement, options: BattleOptions): () => vo
     if (ended) return
     modal.hidden = true
     paused = false
-    last = performance.now()
+    simulationClock.setPaused(false, performance.now())
     audio.setPaused(false)
     showPreview(null)
     audio.unlock()
@@ -334,19 +343,15 @@ export function mountBattle(host: HTMLElement, options: BattleOptions): () => vo
   }
   function animate(now: number) {
     if (disposed) return
-    const elapsed = Math.max(0,Math.min(250, now-last))
-    last = now
     if (!paused && !ended) {
       const events: GameEvent[] = []
-      if (intro > 0) intro -= elapsed
-      else accumulator += elapsed * speed
+      const due = simulationClock.stepsDue(now)
       let steps = 0
       // 渲染的可变帧率只改变插值比例。每次固定推进一个 50 ms 逻辑帧。
-      while (accumulator >= frameMs && !battle.result && !replayPlayer?.done) {
+      while (steps < due && !battle.result && !replayPlayer?.done) {
         if (replayPlayer) replayPlayer.step()
         else { ai.update(battle); battle.step() }
         events.push(...battle.events)
-        accumulator -= frameMs
         steps++
       }
       // 直接用法术结束战斗时，最后一组事件仍待消费；只排空事件，不推进时间。
@@ -374,7 +379,7 @@ export function mountBattle(host: HTMLElement, options: BattleOptions): () => vo
         else if (ev.type === 'spell' || ev.type === 'collapse') audio.play(ev.type)
         else if (ev.type === 'crown') { audio.play('crown'); banner(ev.side === 0 ? '我方夺冠' : '敌方夺冠','crown') }
       }
-      view.update(battle, Math.min(1,accumulator / frameMs), events)
+      view.update(battle, simulationClock.alpha, events)
       if (complete && now >= victoryAt) finish()
     }
     if (now >= callUntil && !call.hidden) call.hidden = true

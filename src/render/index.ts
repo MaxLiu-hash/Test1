@@ -6,7 +6,7 @@ import { battleLand, lobbyLand, keepMeshes } from './scenery'
 import { sky } from './sky'
 import { Effects } from './effects'
 import { Figures, figure } from './figures'
-import { paintStatic, softwareUnits, type Project } from './software'
+import { paintStatic, SoftwareFigures, type Project } from './software'
 
 interface Frame { tick:number; entities:Entity[] }
 interface Options {mode:'lobby'|'battle';arena:number;damageNumbers?:boolean;quality?:'auto'|'high'|'low'}
@@ -41,6 +41,7 @@ export class ArenaView {
   private meshes:T.Mesh[]=[]
   private keeps:T.Mesh[]=[]
   private figures:Figures|null=null
+  private software:SoftwareFigures|null=null
   private effects=new Effects()
   private width=0
   private height=0
@@ -93,6 +94,7 @@ export class ArenaView {
       this.keeps=keepMeshes(p)
       for(const k of this.keeps){this.scene.add(k);this.meshes.push(k)}
       if(this.renderer)this.figures=new Figures(this.scene)
+      else this.software=new SoftwareFigures()
     }
     const r=stream(4182+this.theme*19)
     for(let i=0;i<64;i++)this.particles.push({x:r(),y:r(),k:r()})
@@ -124,10 +126,17 @@ export class ArenaView {
     this.stale=true
   }
   private pixelRatio(){
-    const d=Math.min(devicePixelRatio||1,this.low?1:1.65)
+    const d=Math.min(devicePixelRatio||1,this.low?(this.renderer?1:.85):this.renderer?1.65:1.25)
     this.renderer?.setPixelRatio(d);this.renderer?.setSize(this.width,this.height,false)
-    this.overlay.width=Math.round(this.width*d);this.overlay.height=Math.round(this.height*d)
-    this.overlayContext.setTransform(d,0,0,d,0,0)
+    // 宽屏两侧是静态美术。仅为可能绘制兵模及飞冠的中央区域分配动态画布。
+    const crop=this.options.mode==='battle'&&this.theme!==3&&this.theme!==2&&this.theme!==5
+    const frustum=Math.max(33.7,(RULES.width+2.55)*this.height/this.width)
+    const fieldPixels=(RULES.width+7)*this.height/frustum
+    const width=crop?Math.min(this.width,Math.max(fieldPixels,this.width*.56)):this.width
+    const left=(this.width-width)/2
+    this.overlay.style.left=left+'px';this.overlay.style.width=width+'px'
+    this.overlay.width=Math.round(width*d);this.overlay.height=Math.round(this.height*d)
+    this.overlayContext.setTransform(d,0,0,d,-left*d,0)
   }
   private cameraFrame(){
     const a=this.width/this.height,lobby=this.options.mode==='lobby'
@@ -152,8 +161,9 @@ export class ArenaView {
     this.unit=this.height/size
   }
   private advance(ms:number){
-    const dt=this.last?Math.max(0,Math.min(.12,(ms-this.last)/1000)):1/60
-    this.last=ms;this.alive+=dt;this.frameCount++;this.frameTime+=dt
+    const real=this.last?Math.max(0,(ms-this.last)/1000):1/60
+    const dt=Math.min(.12,real)
+    this.last=ms;this.alive+=dt;this.frameCount++;this.frameTime+=real
     if(this.frameTime>=.65){
       this.fps=Math.round(this.frameCount/this.frameTime)
       if(this.options.quality==='auto'||!this.options.quality){
@@ -297,7 +307,7 @@ export class ArenaView {
       this.renderer.render(this.scene,this.camera)
     } else if(repaint||this.stale) paintStatic(this.canvas,this.width,this.height,this.meshes,this.camera)
     this.stale=false;this.clearOverlay();this.drawPreview()
-    if(!this.renderer)softwareUnits(this.overlayContext,state.entities,state.tick,alpha,this.project,this.unit)
+    this.software?.draw(this.overlayContext,state.entities,state.tick,alpha,this.project,this.unit)
     this.effects.paint(this.overlayContext,dt,this.project,this.unit,this.width,this.height,this.low)
     this.ambient(dt,false)
   }
@@ -312,6 +322,6 @@ export class ArenaView {
         if(obj instanceof T.InstancedMesh)obj.dispose()
       }
     })
-    this.renderer?.dispose();this.renderer?.forceContextLoss();this.layerHost.remove()
+    this.software?.dispose();this.renderer?.dispose();this.renderer?.forceContextLoss();this.layerHost.remove()
   }
 }
